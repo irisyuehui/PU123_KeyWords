@@ -16,9 +16,9 @@ dialog{width:min(94%,430px);border:0;color:inherit;max-height:90svh;box-shadow:n
 
 /* ===== 学校模式样式 ===== */
 #school{position:fixed;inset:0;z-index:999;background:linear-gradient(180deg,#e8f6ff,#ffffff 70%);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 40px;box-sizing:border-box;display:none;flex-direction:column;font-family:Nunito,system-ui,-apple-system,sans-serif;color:#234;max-width:100vw}
-#school h2{margin:0;font-size:22px}
+#school h2{margin:0;font-size:clamp(15px,4.4vw,22px);line-height:1.25;word-break:break-word;overflow-wrap:anywhere}
 #school h3{margin:0 0 10px;font-size:18px}
-.sc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px}
+.sc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;flex-wrap:wrap}.sc-head .btn{white-space:nowrap;flex-shrink:0}
 .sc-sub{font-size:13px;color:#678;margin-top:2px}
 .sc-card{background:#fff;border:2px solid #d8ecfa;border-radius:18px;padding:16px;margin:0 auto 14px;width:100%;max-width:640px;box-sizing:border-box;box-shadow:0 4px 14px rgba(80,140,200,.08)}
 .stu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:10px}
@@ -66,7 +66,7 @@ table.stats th{background:#eef7ff;color:#357}
 <button id="toggle"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span></span></button></div>
 </header>
 <section>
-<nav><button id="prev" aria-label="Previous page">‹</button><button id="menu" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span></span></button><button id="forward" aria-label="Next page">›</button></nav>
+<nav><button id="prev" aria-label="Previous word">‹</button><button id="menu" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span></span></button><button id="forward" aria-label="Next word">›</button></nav>
 <div id="topic"></div>
 <div id="art"><i>✦</i><i>✦</i><i>✦</i><i>✦</i><img id="picture" alt="Picture clue"></div>
 <div id="hint"></div>
@@ -205,8 +205,8 @@ $('close').onclick=()=>$('modal').close();
 $('erase').onclick=()=>popup('Clear all records?','This will erase all three books and return to Power Up 1.','Clear all & restart',()=>{state={done:{},last:{},on:true};showPage(0,0)});
 $('toggle').onclick=()=>{state.on=!state.on;save();display()};
 $('level').onchange=e=>showPage(e.target.selectedIndex*18);
-$('prev').onclick=()=>showPage(base()+(p+17)%18);
-$('forward').onclick=()=>showPage(base()+(p+1)%18);
+$('prev').onclick=()=>showPage(p,(w+total(p)-1)%total(p));
+$('forward').onclick=()=>showPage(p,(w+1)%total(p));
 $('clear').onclick=()=>{picks=[];draw()};
 $('again').onclick=()=>{shuffle();display();speak()};
 $('next').onclick=next;$('say').onclick=()=>speak();$('slow').onclick=()=>speak(true);
@@ -308,7 +308,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
  --><script>
 /* ==================== 学校模式 JS（Word Builder） ==================== */
 'use strict';
-const SC_APP='wb3', SC_BOOKS=3, SC_TITLE='Iris Word Builder · 课堂模式';
+const SC_APP='wb3', SC_BOOKS=3, SC_TITLE='Iris_WordBuilder_PU1/2/3';
 const SC_DEF_STU=['Iris','Aiden','Oscar','Maddox','Phoebe','Ethan','Candice'];
 const SC={db:null,cloud:false,me:null,tok:null,must:false,play:null,
   cfgUrl:localStorage.getItem('sc_url_'+SC_APP)||'https://lcoyiwawojsfibhjbpue.supabase.co',cfgKey:localStorage.getItem('sc_key_'+SC_APP)||'sb_publishable_GoAkztMfV20s8ALBxSIKvw_HR5QzH6_',
@@ -387,8 +387,7 @@ function showEntry(){
  scView('<div class="sc-card"><h3>选择你的名字 👋</h3><div class="stu-grid" id="scStu"></div></div>'+
  '<div class="sc-card"><h3>教师入口 🔒</h3>'+
  '<div class="fld"><span>密码</span><input type="password" id="scPw" placeholder="请输入教师密码" onkeydown="if(event.key===\'Enter\')scDoLogin()"></div>'+
- '<div class="sc-row"><button class="btn btn-blue" onclick="scDoLogin()">教师登录</button>'+
- '<button class="btn" onclick="scFreePlay()">自由练习（不记录）</button></div>'+
+ '<div class="sc-row"><button class="btn btn-blue" onclick="scDoLogin()">教师登录</button></div>'+
  '<div class="note">学生无需密码，点名字即可；教师数据受密码保护。</div></div>');
  const g=sc$('scStu');
  stu.then(list=>{if(!list.length){g.innerHTML='<div class="note">暂无学生，请教师登录后添加。</div>';return}
@@ -402,8 +401,8 @@ async function scStuEnter(s){
  try{asg=await SC.db.getAssignment(day)}catch(e){}
  if(!asg||!asg.words||!asg.words.length){
   scView('<div class="sc-card" style="text-align:center"><div style="font-size:64px">🎈</div>'+
-  '<h3>今日暂无练习</h3><div class="note">'+scEsc(s.name)+'，老师还没有布置今天的练习，先去自由练习吧！</div>'+
-  '<div class="sc-row" style="justify-content:center;margin-top:14px"><button class="btn btn-blue" onclick="scFreePlay()">自由练习</button>'+
+  '<h3>今日暂无练习</h3><div class="note">'+scEsc(s.name)+'，老师还没有布置今天的练习，请等老师布置后再来。</div>'+
+  '<div class="sc-row" style="justify-content:center;margin-top:14px">'+
   '<button class="btn" onclick="showEntry()">切换姓名</button></div></div>');
   return;
  }
