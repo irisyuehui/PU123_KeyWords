@@ -448,7 +448,7 @@ function scSubmitHomework(){
   if(!asg||!asg.words||!asg.words.length){scToast('今日暂无练习');return}
   const rest=asg.words.filter(x=>{const k=x[0]+'-'+x[1];return!(prog[k]&&prog[k].done)});
   if(rest.length){scToast('❗ 未完成：还有 '+rest.length+' 个没做',false);setTimeout(scStartPlay,1000)}
-  else{scToast('🎉 今日作业已全部完成并提交！',true);scConfetti()}
+  else{scToast('🎉 今日作业已全部完成并提交！',true);scConfetti();rwdUnlock()}
  });
 }
 function scNormProg(r){if(!r)return{};if(Array.isArray(r)){const o={};r.forEach(x=>{if(x&&x.word!=null)o[x.word]=x});return o}return r}
@@ -689,12 +689,13 @@ function scTabAsg(body,data){
  '<span class="note" id="scAsgCount"></span></div>'+
  '<button class="btn btn-blue" style="width:100%;margin-top:10px" onclick="scSaveAsg()">保存布置</button>'+
  '<div class="note">「清空」后再点单词可只布置选中的几个；默认整个范围为全选。</div></div>'+
- '<div class="sc-card"><h3>已布置的日期 🗓️</h3>'+
+ rwdTeacherHTML()+'<div class="sc-card"><h3>已布置的日期 🗓️</h3>'+
  (days.length?days.map(d=>{const a=data.assignments[d];return '<div class="sc-sturow"><b>'+d+'</b><span>'+scEsc(a.label||'')+'</span>'+
   '<button class="btn sm btn-red" onclick="scDelAsg(\''+d+'\')">删除</button></div>'}).join('')
   :'<div class="note">还没有布置过。</div>')+
  '<div class="note">删除某天的布置后，总览不再显示该日期；学生端当天显示「今日暂无练习」。学生的单词级答题明细仍保留在数据库中。</div></div>';
  scAsgCount();
+ rwdTeacherInit();
 }
 function scToggleWord(k){
  if(SC.asgSel===null)SC.asgSel=new Set(scAsgWordList().map(x=>x[0]+'-'+x[1]));
@@ -878,6 +879,13 @@ begin
   update wb_settings set salt=p_salt, pw=p_pw where app=p_app;
 end $f$;
 
+create table if not exists wb_rewards(app text not null, day date not null, img text, msg text, primary key(app,day));
+create or replace function wba_get_reward(p_app text, p_day date) returns jsonb language sql security definer set search_path=public as $f$ select jsonb_build_object('img',img,'msg',msg) from wb_rewards where app=p_app and day=p_day $f$;
+create or replace function wba_set_reward(p_app text,p_cap text,p_day date,p_img text,p_msg text) returns void language plpgsql security definer set search_path=public as $f$ begin if not wb_ok(p_app,p_cap) then raise exception 'denied'; end if; insert into wb_rewards(app,day,img,msg) values(p_app,p_day,p_img,p_msg) on conflict (app,day) do update set img=excluded.img,msg=excluded.msg; end $f$;
+create or replace function wba_del_reward(p_app text,p_cap text,p_day date) returns void language plpgsql security definer set search_path=public as $f$ begin if not wb_ok(p_app,p_cap) then raise exception 'denied'; end if; delete from wb_rewards where app=p_app and day=p_day; end $f$;
+grant execute on function wba_get_reward(text,date) to anon;
+grant execute on function wba_set_reward(text,text,date,text,text) to anon;
+grant execute on function wba_del_reward(text,text,date) to anon;
 grant execute on function wba_salt(text) to anon;
 grant execute on function wba_login(text,text) to anon;
 grant execute on function wba_students(text) to anon;
@@ -901,5 +909,112 @@ grant execute on function wba_pw(text,text,text,text) to anon;`;
  });
 })();
 
+</script>
+<!-- ============ 奖励解锁机制（最简版：图片+鼓励语） ============ -->
+<style>
+#rwdMask{position:fixed;inset:0;background:rgba(20,30,45,.55);z-index:99998;display:flex;align-items:center;justify-content:center;padding:20px}
+#rwdBox{background:#fff;border-radius:22px;max-width:340px;width:100%;padding:22px 18px;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.25);font-family:inherit;box-sizing:border-box}
+#rwdBox h3{margin:0 0 10px;font-size:19px}
+#rwdBox img{max-width:100%;border-radius:14px;max-height:300px;object-fit:contain}
+#rwdMsg{margin:12px 0;font-size:16px;font-weight:bold;color:#e2601e;white-space:pre-wrap}
+#rwdEntry{position:fixed;right:14px;bottom:86px;z-index:99997;background:#ffd54a;border:none;border-radius:999px;padding:12px 16px;font-size:15px;font-weight:bold;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.rwd-fld{margin:8px 0;text-align:left}
+.rwd-fld span{display:block;font-size:13px;margin-bottom:4px;font-weight:bold}
+.rwd-fld input[type=text],.rwd-fld input[type=date]{width:100%;min-height:40px;border:1.5px solid #bcd3e6;border-radius:10px;padding:6px 10px;font-size:15px;box-sizing:border-box}
+#rwdPrev{max-width:160px;max-height:160px;border-radius:10px;display:none;margin:6px auto}
+</style>
+<script>
+/* 奖励解锁：自动适配 WB(wba_*) / PU3(t_*) 两种云端 */
+const RWD={
+ isWB:(typeof SC!=='undefined'),
+ app:(typeof SC_APP!=='undefined')?SC_APP:'pu3',
+ cap(){return this.isWB?SC.tok:SM.tok},
+ cfg(){return this.isWB?[SC.cfgUrl,SC.cfgKey]:[SM.cfgUrl,SM.cfgKey]},
+ cloud(){return this.isWB?SC.cloud:SM.cloud},
+ rpc(fn,args){const c=this.cfg();return fetch(c[0].replace(/\/+$/,'')+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json',apikey:c[1],Authorization:'Bearer '+c[1]},body:JSON.stringify(args||{})}).then(r=>{if(!r.ok)throw new Error(fn+' '+r.status);return r.json()})},
+ get(day){if(this.cloud()){return this.isWB?this.rpc('wba_get_reward',{p_app:this.app,p_day:day}):this.rpc('t_get_reward',{p_day:day})}
+  const s=localStorage.getItem('rwd_local_'+this.app+'_'+day);return Promise.resolve(s?JSON.parse(s):null)},
+ set(day,img,msg){if(this.cloud()){return (this.isWB?this.rpc('wba_set_reward',{p_app:this.app,p_cap:this.cap(),p_day:day,p_img:img,p_msg:msg}):this.rpc('t_set_reward',{p_cap:this.cap(),p_day:day,p_img:img,p_msg:msg})).then(r=>{if(!this.isWB&&r===false)throw new Error('denied')})}
+  localStorage.setItem('rwd_local_'+this.app+'_'+day,JSON.stringify({img:img,msg:msg}));return Promise.resolve()},
+ del(day){if(this.cloud()){return (this.isWB?this.rpc('wba_del_reward',{p_app:this.app,p_cap:this.cap(),p_day:day}):this.rpc('t_del_reward',{p_cap:this.cap(),p_day:day})).then(r=>{if(!this.isWB&&r===false)throw new Error('denied')})}
+  localStorage.removeItem('rwd_local_'+this.app+'_'+day);return Promise.resolve()},
+ today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')},
+ toast(m,ok){const f=window.scToast||window.toast||function(x){alert(x)};try{f(m,ok)}catch(e){f(m)}}
+};
+/* ---------- 教师端：今日奖励设置卡片 ---------- */
+function rwdTeacherHTML(){
+ const day=(typeof SC!=='undefined'&&SC.asgDay)?SC.asgDay:RWD.today();
+ return '<div class="sc-card" id="rwdCard"><h3>🎁 今日奖励（图片 + 鼓励语）</h3>'
+ +'<div class="rwd-fld"><span>奖励日期（可选今天，也可提前设置未来日期）</span><input type="date" id="rwdDay" value="'+day+'" onchange="rwdTeacherInit()"></div>'
+ +'<div class="rwd-fld"><span>奖励图片（从手机相册选择，自动压缩到 ≤300KB）</span>'
+ +'<input type="file" id="rwdFile" accept="image/*" onchange="rwdPick(this)" style="width:100%;min-height:44px">'
+ +'<img id="rwdPrev" alt="预览"></div>'
+ +'<div class="rwd-fld"><span>鼓励语（一句话即可）</span><input type="text" id="rwdMsg" maxlength="60" placeholder="如：今日全对，太棒了！"></div>'
+ +'<div class="sc-row"><button class="btn btn-blue" style="flex:1;min-height:44px" onclick="rwdSave()">保存奖励</button>'
+ +'<button class="btn btn-red" style="min-height:44px" onclick="rwdClear()">清空该日奖励</button></div>'
+ +'<div class="note" id="rwdNote" style="margin-top:8px">设置后，学生完成该日期全部打卡才会看到奖励。</div></div>';
+}
+function rwdTeacherInit(){
+ const el=document.getElementById('rwdDay');if(!el)return;
+ const day=el.value||RWD.today();
+ RWD.get(day).then(r=>{
+  const row=(Array.isArray(r)?r[0]:r);const n=document.getElementById('rwdNote');
+  if(n)n.innerHTML=(row&&row.img)?'✅ 该日期已设置奖励（图片约 '+(row.img.length/1024|0)+' KB），完成打卡的学生会看到。':'该日期暂无奖励。';
+ }).catch(()=>{const n=document.getElementById('rwdNote');if(n)n.innerHTML='读取失败（如刚建库，请先在 Supabase SQL Editor 执行建表 SQL）。';});
+}
+let RWD_IMG=null;
+function rwdPick(inp){
+ const f=inp.files&&inp.files[0];if(!f)return;
+ const rd=new FileReader();
+ rd.onload=e=>{const img=new Image();img.onload=()=>{
+  let w=img.width,h=img.height;const M=1280;const s=Math.min(1,M/Math.max(w,h));w=Math.round(w*s);h=Math.round(h*s);
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(img,0,0,w,h);
+  let q=0.8,out=cv.toDataURL('image/jpeg',q);
+  while(out.length>300*1024&&q>0.4){q-=0.1;out=cv.toDataURL('image/jpeg',q)}
+  if(out.length>300*1024){RWD.toast('图片压缩后仍超300KB，请换一张更小的图',false);RWD_IMG=null;return}
+  RWD_IMG=out;const p=document.getElementById('rwdPrev');p.src=out;p.style.display='block';
+ };img.src=e.target.result};
+ rd.readAsDataURL(f);
+}
+function rwdSave(){
+ const day=(document.getElementById('rwdDay')||{}).value;const msg=(document.getElementById('rwdMsg')||{}).value.trim();
+ if(!day){RWD.toast('请选择奖励日期');return}
+ if(!RWD_IMG){RWD.toast('请先选择奖励图片');return}
+ RWD.set(day,RWD_IMG,msg).then(()=>{RWD.toast('🎁 已保存 '+day+' 奖励 ✓',true);RWD_IMG=null;const p=document.getElementById('rwdPrev');if(p)p.style.display='none';rwdTeacherInit()})
+ .catch(e=>{RWD.toast('保存失败：'+(e.message==='denied'?'教师权限校验失败':'网络异常或建表 SQL 未执行'),false)});
+}
+function rwdClear(){
+ const day=(document.getElementById('rwdDay')||{}).value;if(!day)return;
+ if(!confirm('清空 '+day+' 的奖励？学生端将立即看不到。'))return;
+ RWD.del(day).then(()=>{RWD.toast('已清空 ✓',true);rwdTeacherInit()}).catch(()=>RWD.toast('清空失败',false));
+}
+/* ---------- 学生端：解锁展示（按需加载，绝不预载历史奖励） ---------- */
+function rwdShow(img,msg){
+ const old=document.getElementById('rwdMask');if(old)old.remove();
+ const d=document.createElement('div');d.id='rwdMask';
+ d.innerHTML='<div id="rwdBox"><h3>🎉 恭喜解锁今日奖励</h3>'
+ +(img?'<img src="'+img+'" alt="奖励">':'')
+ +'<div id="rwdMsg">'+(msg||'今日全对，太棒了！')+'</div>'
+ +'<button class="btn btn-blue" style="width:100%;min-height:44px" onclick="document.getElementById(\'rwdMask\').remove()">收下奖励 ❤️</button></div>';
+ d.onclick=e=>{if(e.target===d)d.remove()};
+ document.body.appendChild(d);
+}
+function rwdUnlock(){
+ const day=RWD.today();
+ RWD.get(day).then(r=>{
+  const row=(Array.isArray(r)?r[0]:r);
+  localStorage.setItem('rwd_unlocked_'+RWD.app+'_'+day,'1');
+  if(row&&row.img){rwdShow(row.img,row.msg)}
+  else{RWD.toast('🎉 今日打卡完成！（老师还没放今日奖励，明天再来）',true)}
+ }).catch(()=>{RWD.toast('🎉 今日打卡完成！（奖励读取失败，请联网后点右下角🎁）',true)});
+}
+function rwdEntryBtn(){
+ const day=RWD.today();
+ if(!localStorage.getItem('rwd_unlocked_'+RWD.app+'_'+day))return;
+ if(document.getElementById('rwdEntry'))return;
+ const b=document.createElement('button');b.id='rwdEntry';b.textContent='🎁 今日奖励';
+ b.onclick=rwdUnlock;document.body.appendChild(b);
+}
+document.addEventListener('DOMContentLoaded',rwdEntryBtn);
 </script>
 </html>
