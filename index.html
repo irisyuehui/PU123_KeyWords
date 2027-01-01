@@ -308,7 +308,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
  --><script>
 /* ==================== 学校模式 JS（Word Builder） ==================== */
 'use strict';
-const SC_APP='wb3', SC_BOOKS=3, SC_TITLE='Iris_WordBuilder_PU1/2/3';
+const SC_APP='wb3', SC_BOOKS=3, SC_TITLE='🏫 Iris 英语课堂';
 const SC_DEF_STU=['Iris','Aiden','Oscar','Maddox','Phoebe','Ethan','Candice'];
 const SC={db:null,cloud:false,me:null,tok:null,must:false,play:null,
   cfgUrl:localStorage.getItem('sc_url_'+SC_APP)||'https://lcoyiwawojsfibhjbpue.supabase.co',cfgKey:localStorage.getItem('sc_key_'+SC_APP)||'sb_publishable_GoAkztMfV20s8ALBxSIKvw_HR5QzH6_',
@@ -384,7 +384,7 @@ function scBackEntry(){SC.play=null;scRestoreNext();scHideExitBtn();showEntry()}
 function showEntry(){
  const stu=SC.db.listStudents();
  SC.me=null;
- scView('<div class="sc-card"><h3>选择你的名字 👋</h3><div class="stu-grid" id="scStu"></div></div>'+
+ scView('<div class="sc-card"><h3>选出你的名字，开始今日练习 👋</h3><div class="stu-grid" id="scStu"></div></div>'+
  '<div class="sc-card"><h3>教师入口 🔒</h3>'+
  '<div class="fld"><span>密码</span><input type="password" id="scPw" placeholder="请输入教师密码" onkeydown="if(event.key===\'Enter\')scDoLogin()"></div>'+
  '<div class="sc-row"><button class="btn btn-blue" onclick="scDoLogin()">教师登录</button></div>'+
@@ -419,6 +419,7 @@ async function scStuEnter(s){
  '<div class="wchips">'+wordsHtml+'</div>'+
  '<div class="sc-row" style="margin-top:14px">'+
  (leftList.length?'<button class="btn btn-blue" onclick="scStartPlay()">▶ 开始练习（剩 '+leftList.length+' 词）</button>':'<button class="btn btn-blue" onclick="scStartPlay()">🔁 全部重做一遍</button>')+
+ '<button class="btn" style="background:#3cb54a;color:#fff" onclick="scSubmitHomework()">✅ 提交作业</button>'+
  '<button class="btn" onclick="showEntry()">切换姓名</button></div></div>');
 }
 function scFreePlay(){sc$('school').style.display='none';scMain().style.display='';requestAnimationFrame(()=>{try{fit()}catch(e){}})}
@@ -436,6 +437,27 @@ function scStartPlay(){
   scShowExitBtn();
   scPlayWord();
  });
+}
+function scSubmitHomework(){
+ const day=scDay();
+ Promise.all([SC.db.getAssignment(day),SC.db.myProgress(SC.me.id,day).catch(e=>({}))]).then(r=>{
+  const asg=r[0],prog=r[1]||{};
+  if(!asg||!asg.words||!asg.words.length){scToast('今日暂无练习');return}
+  const rest=asg.words.filter(x=>{const k=x[0]+'-'+x[1];return!(prog[k]&&prog[k].done)});
+  if(rest.length){scToast('❗ 未完成：还有 '+rest.length+' 个没做',false);setTimeout(scStartPlay,1000)}
+  else{scToast('🎉 今日作业已全部完成并提交！',true);scConfetti()}
+ });
+}
+function scConfetti(){
+ const cv=document.createElement('canvas');
+ cv.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:99999';
+ document.body.appendChild(cv);cv.width=innerWidth;cv.height=innerHeight;
+ const ctx=cv.getContext('2d');
+ const cols=['#ff8c1a','#5db4e8','#3cb54a','#ffd54a','#ff7bac','#9b6df2'];
+ const ps=[];
+ for(let i=0;i<90;i++)ps.push({x:innerWidth/2+(Math.random()-0.5)*240,y:innerHeight*0.35,vx:(Math.random()-0.5)*9,vy:-Math.random()*9-3,g:0.28,c:cols[i%6],s:Math.random()*7+4,r:Math.random()*Math.PI,vr:(Math.random()-0.5)*0.3});
+ let n=0;
+ (function anim(){ctx.clearRect(0,0,cv.width,cv.height);ps.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;p.r+=p.vr;ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.fillStyle=p.c;ctx.fillRect(-p.s/2,-p.s/2,p.s,p.s*0.6);ctx.restore()});if(++n<80)requestAnimationFrame(anim);else cv.remove()})();
 }
 function scPlayWord(){
  const it=SC.play.list[SC.play.idx];
@@ -645,7 +667,7 @@ function scAsgWordList(){
 }
 function scTabAsg(body,data){
  SC.asgDay=SC.asgDay||scDay();
- const days=Object.keys(data.assignments||{}).sort().reverse();
+ const days=Object.keys(data.assignments||{}).filter(d=>{const a=data.assignments[d];return a&&a.words&&a.words.length}).sort().reverse();
  const wl=scAsgWordList();
  if(SC.asgSel===null)SC.asgSel=new Set(wl.map(x=>x[0]+'-'+x[1]));
  const chips=wl.map(x=>{const k=x[0]+'-'+x[1];const on=SC.asgSel.has(k);
